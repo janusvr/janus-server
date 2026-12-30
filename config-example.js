@@ -5,6 +5,11 @@ module.exports = {
     /* Socket port to listen on */
     port: 5566,
 
+    /* Close connections that send nothing for this many milliseconds, so
+       clients that vanish without disconnecting don't stay online forever.
+       0 disables the timeout. */
+    socketTimeout: 60000,
+
     /* SSL configurations */
     ssl: {
         port: 5567,

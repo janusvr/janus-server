@@ -24,17 +24,7 @@ function Session(server, socket) {
     byline(socket).on('data', this.parseMessage.bind(this));
 
     socket.on('close', function() {
-        // let's remove the userId from the online list
-        delete self._server._userList[self.id];
-        delete self._server._partyList[self.id];
-        self._server.savePartyList();
-        if ( self.currentRoom ) {
-            self.currentRoom.emit('user_disconnected', { userId:self.id });
-        }
-
-        self._rooms.forEach(function(room) {
-            room.removeSession(self);
-        });
+        self.close();
     });
 };
 
@@ -48,6 +38,30 @@ Session.prototype.makeError = function(data) {
 };
 
 module.exports = Session;
+
+// Removes the session from the online lists and from every room it joined.
+// Safe to call more than once: the server calls it when the connection's
+// socket closes, and the session calls it when its stream reports closing.
+Session.prototype.close = function() {
+    if (this._closed) return;
+    this._closed = true;
+
+    if (this.id !== null) {
+        delete this._server._userList[this.id];
+        delete this._server._partyList[this.id];
+        this._server.savePartyList();
+        if (this.currentRoom) {
+            this.currentRoom.emit('user_disconnected', { userId: this.id });
+        }
+    }
+
+    var self = this;
+    this._rooms.forEach(function(room) {
+        room.removeSession(self);
+    });
+    this._rooms = [];
+    this.currentRoom = null;
+};
 
 Session.prototype.send = function(message) {
     if (!this._socket.destroyed)

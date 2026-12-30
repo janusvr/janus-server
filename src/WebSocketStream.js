@@ -20,10 +20,18 @@ function WebSocketStream(driver, socket) {
   }.bind(this));
 
 
-  this._driver.on('close', function() {
-    this.emit('close');
+  // Report the stream closed exactly once, whether the client sent a
+  // WebSocket close frame or the underlying connection simply dropped
+  // (sleeping laptops, mobile networks). Without the socket listener, a
+  // dropped connection never emitted 'close' and its session was never
+  // removed from its rooms.
+  var onClose = function() {
+    if (this.destroyed) return;
     this.destroyed = true;
-  }.bind(this));
+    this.emit('close');
+  }.bind(this);
+  this._driver.on('close', onClose);
+  socket.on('close', onClose);
 }
 
 util.inherits(WebSocketStream, Stream);

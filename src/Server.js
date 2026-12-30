@@ -175,18 +175,22 @@ Server.prototype.onConnect = function (socket) {
     socket.on('close', function () {
         log.info('Client disconnected: ' + addr);
         if (s) {
+            s.close();
             self._sessions.remove(s);
             s = null;
         }
     });
-    /* disable until timeout is set
-    socket.on('timeout', function() {
-        log.info('Client timed out: ' + addr);
-        if (s)
-            self._sessions.remove(s);
-        socket.destroy();
-    });
-    */
+
+    // Drop connections that go quiet, so a client that vanishes without
+    // closing its connection doesn't stay online forever.
+    var timeout = (self.config.socketTimeout === undefined) ? 60000 : self.config.socketTimeout;
+    if (timeout > 0) {
+        socket.setTimeout(timeout);
+        socket.on('timeout', function() {
+            log.info('Client timed out: ' + addr);
+            socket.destroy();
+        });
+    }
     socket.once('data', function (data) {
         // try to parse the packet as http
         var request = parser.parseRequest(data.toString());
