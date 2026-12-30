@@ -5,14 +5,15 @@ var request = require('superagent'),
     net = require('net'),
     WebSocketClient = require('websocket').client,
     Server = require('../src/Server.js'),
-    JanusClient = require('janus-node-client');
+    JanusClient = require('janus-node-client'),
+    makeConfig = require('./helpers').makeConfig;
 
-global.config = require("../config.js");
+global.config = makeConfig(15566);
 
 describe('server', () => {
     var app;
     before( (done) => {
-        app = new Server();
+        app = new Server(global.config);
         app.start(done);
     });
 
