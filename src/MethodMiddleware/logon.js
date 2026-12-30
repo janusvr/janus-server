@@ -10,8 +10,28 @@ function validateLogon(data, next) {
     return next();
 }
 
+// Lets the configured logon plugins accept or reject the logon (see
+// Plugins.run). Nothing about the session has changed yet, so a rejected
+// client can try again, for instance with a password.
+function runLogonHooks(data, next) {
+    if (this._loggingOn)
+        return this.clientError('Logon already in progress');
+    this._loggingOn = true;
+
+    this._server._plugins.run('logon', this, data, (err) => {
+        this._loggingOn = false;
+        if (this._closed) return;
+        if (err) {
+            if (err.hookTimeout) log.error('Logon hook timed out for ' + data.userId);
+            return this.clientError(err.message || String(err));
+        }
+        return next();
+    });
+}
+
 function checkNameFree(data, next) {
     this._server.isNameFree(data.userId, (err, free) => {
+        if (this._closed) return;
         if (!free) return this.clientError('User name is already in use');;
         return next();
     }); 
@@ -49,4 +69,4 @@ function subscribe(data, next) {
     this.clientOkay();
     return next();
 }
-module.exports = [validateLogon, checkNameFree, setLogonData, setRoomData, subscribe];
+module.exports = [validateLogon, runLogonHooks, checkNameFree, setLogonData, setRoomData, subscribe];

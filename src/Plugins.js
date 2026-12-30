@@ -1,15 +1,20 @@
-var args = require('optimist').argv;
 var Session = require('./Session');
 
 function Plugins(server) {
-    this._plugins = [];
+    this._hooks = {};
     this._intervals = [];
-    this._methodPlugins = [];
     this._server = server;
 
     this.intervalLoad();
     this.methodLoad();
+    this.hookLoad();
 }
+
+// Loads every configured hook plugin now, so a missing one stops the server
+// at startup instead of failing a client's logon later.
+Plugins.prototype.hookLoad = function() {
+    Object.keys(this._server.config.hookPlugins || {}).forEach(this.getHook, this);
+};
 
 Plugins.prototype.intervalLoad = function() {
     var plugins = this._server.config.intervalPlugins;
@@ -34,33 +39,79 @@ Plugins.prototype.methodLoad = function() {
     }
 }
 
-Plugins.prototype.call = function(name, socket, command) {
-  var hook = this._server.config.hookPlugins[name];
-
-  for(var k in hook.plugins) {
-    var p = hook.plugins[k];
-
-    if(p === undefined) {
-        err = "Unable to load plugin " + p;
-        log.info(err);
-        console.log(err);
-        return;
-    } 
-
-    if(this._plugins[name] === undefined) {
-        this._plugins[name] = Array();
+// The plugins configured for a hook, loaded on first use. An entry in
+// config.hookPlugins[name].plugins is a module name to require, or the plugin
+// itself: an object with a call() method, or a function.
+Plugins.prototype.getHook = function(name) {
+    if (this._hooks[name] === undefined) {
+        var hookConfig = (this._server.config.hookPlugins || {})[name];
+        var entries = (hookConfig && hookConfig.plugins) || [];
+        this._hooks[name] = entries.map(function(entry) {
+            var plugin = (typeof entry === 'string') ? require(entry) : entry;
+            if (typeof plugin === 'function') plugin = { call: plugin };
+            if (!plugin || typeof plugin.call !== 'function')
+                throw new Error('Hook plugin for "' + name + '" has no call() method: ' + entry);
+            return plugin;
+        });
     }
- 
-    if(this._plugins[name][p] === undefined) {
-        this.load(name, p);
+    return this._hooks[name];
+};
+
+// Runs the plugins for a hook one after another, then calls
+// done(err). A plugin is called as plugin.call(name, session, data, callback).
+// It can:
+//   - take the callback (four parameters) and call it with an error to
+//     reject, or with nothing to accept;
+//   - return a promise, which rejects to reject;
+//   - return nothing, as older plugins do: it is not waited for.
+// An error's message is what the client is told. A plugin that neither calls
+// back nor settles within config.hookTimeout ms (default 10000) rejects.
+Plugins.prototype.run = function(name, session, data, done) {
+    var plugins = this.getHook(name);
+    var timeoutMs = (this._server.config.hookTimeout === undefined) ? 10000 : this._server.config.hookTimeout;
+
+    function next(idx) {
+        if (idx === plugins.length) return done(null);
+        var plugin = plugins[idx];
+        var settled = false;
+        var timer = null;
+
+        function finish(err) {
+            if (settled) return;
+            settled = true;
+            if (timer) clearTimeout(timer);
+            if (err) return done(err);
+            next(idx + 1);
+        }
+
+        var waits = plugin.call.length >= 4;
+        var result;
+        try {
+            result = plugin.call(name, session, data, waits ? function(err) { finish(err); } : undefined);
+        } catch (e) {
+            return finish(e);
+        }
+
+        if (result && typeof result.then === 'function') {
+            waits = true;
+            result.then(function() { finish(null); }, function(err) { finish(err || new Error('Rejected')); });
+        }
+        if (!waits) return finish(null);
+        if (timeoutMs > 0) {
+            timer = setTimeout(function() {
+                var err = new Error('Logon timed out');
+                err.hookTimeout = true;
+                finish(err);
+            }, timeoutMs);
+        }
     }
 
-    this._plugins[name][p].call(name, socket, command);
-  }
-}
+    next(0);
+};
 
-Plugins.prototype.load = function(name, file) {
-    this._plugins[name][file] = require(file);
-}
+// Older name for run(), without waiting for the result.
+Plugins.prototype.call = function(name, session, data) {
+    this.run(name, session, data, function() {});
+};
 
 module.exports = Plugins;
