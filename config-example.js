@@ -79,7 +79,12 @@ module.exports = {
 
 
     /* Plugins must be installed from npm, or manually created in node_module/ to be loaded. */
-    /* hookPlugins are called while parsing messages */
+    /* hookPlugins are called while parsing messages. A logon plugin can
+       reject a logon: plugin.call(name, session, data, done) calls
+       done(new Error('reason')), or returns a promise that rejects. Plugins
+       without the done parameter that return nothing are not waited for.
+       An entry is a module name, or the plugin object itself. */
+    hookTimeout: 10000, /* ms a hook may take before the logon is refused */
     hookPlugins: {  
         logon: { 
             plugins: [ 
